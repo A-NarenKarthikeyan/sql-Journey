@@ -104,6 +104,7 @@ GROUP BY c.category_id, c.category_name
 ORDER BY c.category_id 
 
 
+
 SELECT
     CASE WHEN o.order_id  IS NULL THEN 'Orphan payment'
          WHEN pa.order_id IS NULL THEN 'Unpaid order'
@@ -208,3 +209,27 @@ LEFT JOIN orders o ON o.sales_rep_id = e1.emp_id AND o.order_status NOT IN('Canc
 LEFT JOIN order_items oi ON oi.order_id = o.order_id
 GROUP BY 1 ,2 
 ORDER BY orders DESC
+
+SELECT
+    c.full_name,
+    ROUND(r.revenue, 2)                          AS revenue,
+    ROUND(COALESCE(p.paid, 0), 2)                AS paid,
+    ROUND(r.revenue - COALESCE(p.paid, 0), 2)    AS outstanding
+FROM customers c
+JOIN (
+    SELECT o.customer_id,
+           SUM(oi.quantity * oi.unit_price * (1 - COALESCE(oi.discount_pct, 0) / 100.0)) AS revenue
+    FROM orders o
+    JOIN order_items oi ON oi.order_id = o.order_id
+    WHERE o.order_status = 'Delivered'
+    GROUP BY o.customer_id
+) r ON r.customer_id = c.customer_id
+LEFT JOIN (
+    SELECT o.customer_id, SUM(pa.amount) AS paid
+    FROM orders o
+    JOIN payments pa ON pa.order_id = o.order_id
+    WHERE o.order_status = 'Delivered'
+    GROUP BY o.customer_id
+) p ON p.customer_id = c.customer_id
+WHERE r.revenue - COALESCE(p.paid, 0) > 0
+ORDER BY outstanding DESC, c.full_name;
