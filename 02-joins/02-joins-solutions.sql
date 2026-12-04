@@ -105,16 +105,6 @@ ORDER BY c.category_id
 
 
 SELECT
-*,
-	CASE 
-		WHEN p.order_id =  o.order_id  AND o.order_status NOT IN ('Cancelled','Placed')  THEN 'Matched'
-		WHEN  p.payment_id IS NULL AND o.order_status NOT IN ('Cancelled','Placed')THEN 'Unpaid Order'
-		WHEN  o.order_id IS NULL AND o.order_status NOT IN ('Cancelled','Placed') THEN 'Orphan Payment'
-	END AS recon_status 
-		 FROM orders o FULL JOIN  payments p ON o.order_id = p.order_id 
-
-
-SELECT
     CASE WHEN o.order_id  IS NULL THEN 'Orphan payment'
          WHEN pa.order_id IS NULL THEN 'Unpaid order'
          ELSE 'Matched'
@@ -140,3 +130,81 @@ LEFT JOIN (
 ) ot ON ot.order_id = o.order_id
 GROUP BY 1
 ORDER BY 1;
+
+SELECT  * FROM employees LIMIT 10 ;
+
+SELECT
+	e1.emp_name AS employee,
+	e1.job_title ,
+	COALESCE(e2.emp_name,'No manager') AS manager,
+	e2.job_title as manager_title
+FROM employees e1 LEFT JOIN employees e2 ON e1.manager_id  = e2.emp_id
+
+
+SELECT * from Customers 
+
+SELECT
+	c1.full_name as referrer,
+	c1.city AS referrer_city ,
+	c2.full_name as referred,
+	c2.city as referred_city
+FROM customers c1 JOIN customers c2 ON c1.customer_id = c2.referred_by
+WHERE c1.city != c2.city
+ORDER BY c1.full_name
+
+
+SELECT
+	c2.full_name AS referrer ,
+	COUNT(*) as customers_reffered
+FROM customers c1 join customers c2 on c2.customer_id = c1.referred_by
+group by c2.full_name HAVING count(*) >=2
+order by customers_reffered DESC
+
+
+SELECT
+	c.customer_id,
+	c.full_name,
+	c.city
+FROM customers c LEFT JOIN orders o ON c.customer_id = o.customer_id 
+WHERE o.order_id IS NULL
+ORDER BY c.customer_id
+
+SELECT * FROM employees LIMIT 10 ;
+
+SELECT DISTINCT referred_by , customer_id FROM customers 
+SELECT DISTINCT customer_id FROM customers
+
+SELECT
+	C1.customer_id ,
+	C1.full_name
+FROM customers C1  LEFT JOIN (SELECT  DISTINCT referred_by , customer_id FROM customers )C2 ON C1.customer_id = C2.customer_id
+WHERE C1.customer_id NOT IN 
+
+SELECT
+	C1.customer_id ,
+	C1.full_name
+FROM customers C1 LEFT JOIN customers C2 ON C2.referred_by = C1.customer_id
+WHERE C2.customer_id IS NULL
+
+SELECT
+	 c.customer_id,
+	 c.full_name,
+	 c.city,
+	MAX(o.order_date) AS last_h1_order
+FROM customers c JOIN orders o ON c.customer_id =o.customer_id AND o.order_status <> 'Cancelled'  AND o.order_date BETWEEN '2026-01-01' AND '2026-06-30'
+LEFT JOIN orders o2 ON o2.customer_id = c.customer_id 
+AND  o2.order_date BETWEEN '2026-07-01' AND '2026-09-30' AND o2.order_status <>'Cancelled'
+WHERE o2.customer_id IS NULL 
+GROUP BY c.customer_id,c.full_name, c.city
+ORDER BY last_h1_order DESC ,c.customer_id
+
+SELECT 
+	e1.emp_name AS rep,
+	e2.emp_name AS manager,
+	COUNT(DISTINCT oi.order_id) AS orders ,
+	ROUND(COALESCE(SUM(oi.quantity * oi.unit_price * (1-COALESCE(oi.discount_pct,0)/100.0)),0.0),2) AS net_revenue
+FROM employees e1 JOIN employees e2 ON e1.manager_id = e2.emp_id AND e1.job_title = 'Sales Executive' 
+LEFT JOIN orders o ON o.sales_rep_id = e1.emp_id AND o.order_status NOT IN('Cancelled','Returned')
+LEFT JOIN order_items oi ON oi.order_id = o.order_id
+GROUP BY 1 ,2 
+ORDER BY orders DESC
