@@ -110,4 +110,49 @@ GROUP BY c.full_name) s
 )
 ORDER BY t.spend DESC 
 
+SELECT
+	CASE	
+		WHEN oi.quantity * oi.unit_price < 5000 THEN '1-Small(<5k)'
+		WHEN oi.quantity * oi.unit_price >=5000 AND oi.quantity * oi.unit_price <25000 THEN '2-Medium(5K-25K)'
+	    ELSE '3-Large(25k+)'
+	END AS value_band,
+	COUNT(*) AS orders,
+	SUM(oi.quantity * oi.unit_price) AS revenue
+FROM order_items oi
+RIGHT JOIN orders o ON oi.order_id =o.order_id
+WHERE o.order_status <>'Cancelled'
+GROUP BY value_band
+
+SELECT 
+	CASE	
+		WHEN revenue< 5000 THEN '1-Small(<5k)'
+		WHEN revenue>=5000 AND revenue<25000 THEN '2-Medium(5K-25K)'
+	    ELSE '3-Large(25k+)'
+	END AS value_band,
+	COUNT(*) AS orders,
+	ROUND(SUM(revenue)) AS revenue,
+	ROUND(AVG(revenue)) AS avg_order_value 
+FROM(
+SELECT 
+	o.order_id, 
+	ROUND(SUM(oi.quantity*oi.unit_price*(1-COALESCE(discount_pct,0)/100.0)),2) AS revenue
+FROM order_items oi
+JOIN orders o ON oi.order_id = o.order_id AND o.order_status <>'Cancelled'
+GROUP BY o.order_id
+)
+GROUP BY value_band 
+ORDER BY value_band
+
+SELECT
+	DATE_TRUNC('month',order_date) AS months,
+	COUNT(*) AS total_orders ,
+	COUNT(*) FILTER(WHERE order_status = 'Delivered')AS delivered,
+	COUNT(*) FILTER(WHERE order_status = 'Returned') AS returned,
+	COUNT(*) FILTER(WHERE order_status = 'Cancelled') AS cancelled,
+	COUNT(*) FILTER(WHERE order_status = 'Placed' OR order_status ='Shipped') AS in_progress,
+	ROUND(COUNT(*) FILTER(WHERE order_status = 'Cancelled') *100 / COUNT(*),1) AS cancel_pct
+FROM orders 
+GROUP BY 1
+ORDER BY 1
+
 
