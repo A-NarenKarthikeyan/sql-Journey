@@ -155,4 +155,113 @@ FROM orders
 GROUP BY 1
 ORDER BY 1
 
+SELECT
+   COALESCE (payment_method,'Not captured') AS payment_method ,
+  COUNT(order_id) AS orders ,
+ ROUND(COUNT(order_id)*100.0 / SUM(COUNT(order_id)) OVER(),1) AS share_pct
+FROM orders
+GROUP BY payment_method
+ORDER BY  3 DESC
 
+SELECT 
+	COUNT(*) AS total_lines,
+	COUNT(*) FILTER (WHERE discount_pct IS NOT NULL) AS discount_recorded,
+	COUNT(*) FILTER (WHERE discount_pct IS  NULL) AS discount_missing,
+	ROUND(AVG(discount_pct),2) AS avg_ignoring_nulls,
+	ROUND(AVG(COALESCE(discount_pct,0)),2) AS avg_nulls_as_zeros
+FROM order_items
+
+SELECT
+	COALESCE(SPLIT_PART(LOWER(TRIM(email)),'@',2),'No email') AS email_domain,
+	COUNT(*) AS customers
+FROM customers
+GROUP BY email_domain
+ORDER BY  2 DESC
+
+SELECT
+	customer_id,
+	full_name,
+	LEFT(full_name,1) || LEFT(SPLIT_PART(full_name,' ',2),1) AS initials,
+	LOWER(TRIM(email)) AS clean_email,
+	LENGTH(email) AS raw_len,
+	LENGTH(LOWER(TRIM(email))) AS clean_len
+FROM customers
+
+SELECT
+	customer_id,
+	phone,
+	RIGHT(REGEXP_REPLACE(phone,'[^0-9]','','g'),10) AS clean_phone,
+	CASE WHEN phone IS NULL THEN 'Missing'
+		 WHEN LENGTH(phone) < 10 THEN 'Invalid'
+		 ELSE 'Valid' 
+	END AS customers
+FROM customers
+
+SELECT
+	CASE WHEN phone IS NULL THEN 'Missing'
+		 WHEN LENGTH(phone) < 10 THEN 'Invalid'
+		 ELSE 'Valid' 
+	END AS phone_status,
+	COUNT(*) AS customers
+FROM customers
+GROUP BY 1
+
+SELECT
+	CASE 
+		WHEN ship_date - order_date IS NULL THEN '4-Not shipped'
+		WHEN ship_date - order_date >=6 THEN '3-Slow(6+ days)'
+		WHEN ship_date - order_date >=3 THEN '2-Standard(3-5 days)'
+		WHEN ship_date - order_date >=1 THEN '1-Fast (0-2 days)'
+	END AS sla_bucket,
+	COUNT(*) AS orders,
+	ROUND(AVG(ship_date - order_date),2) AS avg_days
+FROM orders
+GROUP BY 1
+ORDER BY 1
+
+SELECT
+	c.customer_id,
+	c.full_name,
+	MAX(o.order_date) AS last_order ,
+	DATE '2026-09-30' - MAX(o.order_date) AS days_since_last_order,
+	CASE 
+		WHEN  MAX(o.order_date)  IS NULL THEN 'Never Ordered'
+		WHEN DATE '2026-09-30' - MAX(o.order_date) > 90 THEN 'Lapsed'
+		WHEN DATE '2026-09-30' - MAX(o.order_date) <=90 THEN 'At Risk'
+		WHEN DATE '2026-09-30' - MAX(o.order_date)  <=30 THEN 'Active'
+	END AS segment
+FROM customers c LEFT JOIN orders o ON c.customer_id = o.customer_id AND o.order_status <> 'Cancelled'
+GROUP BY 1 ,2
+ORDER BY 3 DESC NULLS LAST
+
+SELECT segment , count(*) AS customers
+FROM (
+SELECT
+ 	c.customer_id,
+	c.full_name,
+	MAX(o.order_date) AS last_order ,
+	DATE '2026-09-30' - MAX(o.order_date) AS days_since_last_order,
+	CASE 
+		WHEN  MAX(o.order_date)  IS NULL THEN 'Never Ordered'
+		WHEN DATE '2026-09-30' - MAX(o.order_date) > 90 THEN 'Lapsed'
+		WHEN DATE '2026-09-30' - MAX(o.order_date) <=90 THEN 'At Risk'
+		WHEN DATE '2026-09-30' - MAX(o.order_date)  <=30 THEN 'Active'
+	END AS segment
+FROM customers c LEFT JOIN orders o ON c.customer_id = o.customer_id AND o.order_status <> 'Cancelled'
+GROUP BY 1 ,2
+ORDER BY 3 DESC NULLS LAST
+) s 
+GROUP BY segment
+ORDER BY 2 DESC
+
+SELECT
+    DATE_TRUNC('month', f.first_order)::date AS month,
+    COUNT(*)                                 AS new_customers
+FROM (
+    SELECT customer_id, MIN(order_date) AS first_order
+    FROM orders
+    WHERE order_status <> 'Cancelled'
+    GROUP BY customer_id
+) f
+GROUP BY DATE_TRUNC('month', f.first_order)
+ORDER BY 1;
