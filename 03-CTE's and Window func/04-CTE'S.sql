@@ -147,13 +147,131 @@ FROM ordered
 WHERE rnk_in_category <=2
 
 
-
 SELECT
-	oi.order_id,
-	p.product_name,
-	ROUND(oi.quantity * oi.unit_price,2),
-	ROUND(SUM(oi.quantity * oi.unit_price*(1-COALESCE(discount_pct,0)/100.0)) OVER(PARTITION BY oi.order_id ),2) AS order_total,
-	ROUND(100*oi.quantity * oi.unit_price /ROUND(SUM(oi.quantity * oi.unit_price*(1-COALESCE(discount_pct,0)/100.0)) OVER(PARTITION BY oi.order_id ),2),1) AS lines_share_pct
-FROM order_items oi LEFT JOIN products p ON oi.product_id = p.product_id
-WHERE oi.order_id >=1001 AND oi.order_id <=1005
+    oi.order_id,
+    p.product_name,
+    ROUND(oi.quantity * oi.unit_price * (1 - COALESCE(oi.discount_pct, 0) / 100.0), 2) AS line_value,
+    ROUND(SUM(oi.quantity * oi.unit_price * (1 - COALESCE(oi.discount_pct, 0) / 100.0))
+          OVER (PARTITION BY oi.order_id), 2) AS order_total,
+    ROUND(100.0 * (oi.quantity * oi.unit_price * (1 - COALESCE(oi.discount_pct, 0) / 100.0))
+          / SUM(oi.quantity * oi.unit_price * (1 - COALESCE(oi.discount_pct, 0) / 100.0))
+            OVER (PARTITION BY oi.order_id), 1) AS line_share_pct
+FROM order_items oi
+JOIN products p ON p.product_id = oi.product_id
+WHERE oi.order_id BETWEEN 1001 AND 1005
+ORDER BY oi.order_id, oi.order_item_id;
+
+WITH  customers AS (
+SELECT
+	c.city,
+	c.full_name,
+	ROUND(SUM(oi.quantity*oi.unit_price*(1-COALESCE(oi.discount_pct,0)/100.0)),2) AS net_spend
+FROM customers c LEFT JOIN orders o ON c.customer_id = o.customer_id 
+JOIN order_items oi ON oi.order_id = o.order_id AND o.order_status <> 'Cancelled'
+GROUP BY 1,2
+),
+rnks AS (
+SELECT
+	*,
+	RANK() OVER(PARTITION BY city ORDER BY net_spend DESC ) AS rnk
+FROM customers 
+)
+SELECT
+	city,
+	full_name,
+	net_spend
+FROM rnks
+WHERE rnk =1
 ORDER BY 1
+
+WITH order_totals AS (
+    SELECT o.order_id,
+           SUM(oi.quantity * oi.unit_price * (1 - COALESCE(oi.discount_pct, 0) / 100.0)) AS order_total
+    FROM orders o
+    JOIN order_items oi ON oi.order_id = o.order_id
+    WHERE o.order_status <> 'Cancelled'
+    GROUP BY o.order_id
+)
+SELECT (
+    SELECT ROUND(order_total, 2)
+    FROM (SELECT order_total,
+                 DENSE_RANK() OVER (ORDER BY order_total DESC) AS dr
+          FROM order_totals) t
+    WHERE dr = 2
+    LIMIT 1
+) AS second_highest_order;
+
+
+WITH order_totals AS (
+    SELECT o.order_id, o.customer_id,
+           SUM(oi.quantity * oi.unit_price * (1 - COALESCE(oi.discount_pct, 0) / 100.0)) AS order_total
+    FROM orders o
+    JOIN order_items oi ON oi.order_id = o.order_id
+    WHERE o.order_status <> 'Cancelled'
+    GROUP BY o.order_id, o.customer_id
+),
+ranked AS (
+    SELECT t.*,
+           DENSE_RANK() OVER (PARTITION BY customer_id ORDER BY order_total DESC) AS dr
+    FROM order_totals t
+)
+SELECT c.full_name, r.order_id, ROUND(r.order_total, 2) AS order_total
+FROM ranked r
+JOIN customers c ON c.customer_id = r.customer_id
+WHERE r.dr = 2
+ORDER BY c.full_name, r.order_id;
+
+WITH rep_customer AS (
+    SELECT COALESCE(e.emp_name, 'Online') AS rep,
+           c.full_name,
+           SUM(oi.quantity * oi.unit_price * (1 - COALESCE(oi.discount_pct, 0) / 100.0)) AS revenue
+    FROM orders o
+    JOIN order_items oi ON oi.order_id = o.order_id
+    JOIN customers c    ON c.customer_id = o.customer_id
+    LEFT JOIN employees e ON e.emp_id = o.sales_rep_id
+    WHERE o.order_status <> 'Cancelled'
+    GROUP BY COALESCE(e.emp_name, 'Online'), c.customer_id, c.full_name
+),
+ranked AS (
+    SELECT *,
+           ROW_NUMBER() OVER (PARTITION BY rep ORDER BY revenue DESC, full_name) AS rn
+    FROM rep_customer
+)
+SELECT rep, rn AS rank_in_rep, full_name, ROUND(revenue, 2) AS revenue
+FROM ranked
+WHERE rn <= 3
+ORDER BY rep, rn;
+
+WITH city AS (
+SELECT
+	c.city,
+	ROUND(SUM(oi.quantity * oi.unit_price*(1-COALESCE(oi.discount_pct,0)/100.0)),2) AS revenue
+FROM customers c JOIN orders o ON o.customer_id = c.customer_id AND o.order_status <>'Cancelled'
+JOIN order_items oi ON oi.order_id = o.order_id 
+GROUP BY 1 
+),
+pct AS (
+SELECT 
+	*,
+	ROUND(revenue *100.0 / SUM(revenue) OVER(),1) AS share_pct 
+FROM city
+)
+SELECT 
+	*,
+	DENSE_RANK() OVER(ORDER BY share_pct DESC) AS rnk
+FROM pct
+
+
+WITH RECURSIVE org AS (
+    SELECT emp_id, emp_name, job_title, 1 AS level, emp_name::text AS reporting_chain
+    FROM employees
+    WHERE manager_id IS NULL
+    UNION ALL
+    SELECT e.emp_id, e.emp_name, e.job_title, o.level + 1,
+           o.reporting_chain || ' > ' || e.emp_name
+    FROM employees e
+    JOIN org o ON e.manager_id = o.emp_id
+)
+SELECT emp_name, job_title, level, reporting_chain
+FROM org
+ORDER BY reporting_chain;
